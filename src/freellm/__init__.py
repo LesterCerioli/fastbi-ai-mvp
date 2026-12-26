@@ -22,6 +22,16 @@ from .operations import (
     OperationState,
     OperationValidationError,
 )
+from .recovery import (
+    AttemptOutcome,
+    AttemptRecord,
+    FailureCategory,
+    FailureInfo,
+    RetryDecision,
+    RetryPolicy,
+    RetryPolicySettings,
+    classify_failure,
+)
 
 __all__ = [
     "FreeLLMClient",
@@ -46,4 +56,12 @@ __all__ = [
     "VALID_TRANSITIONS",
     "ACTIVE_STATES",
     "TERMINAL_STATES",
+    "AttemptOutcome",
+    "AttemptRecord",
+    "FailureCategory",
+    "FailureInfo",
+    "RetryDecision",
+    "RetryPolicy",
+    "RetryPolicySettings",
+    "classify_failure",
 ]
