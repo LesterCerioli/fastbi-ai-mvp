@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from freellm.models import ChatCompletionResponse
 from freellm.operations import AIOperation, OperationState
+from freellm.recovery import AttemptRecord
 
 
 class HealthResponse(BaseModel):
@@ -47,6 +48,12 @@ class ModelsListResponse(BaseModel):
 
 class OperationListResponse(BaseModel):
     operations: list[AIOperation]
+    count: int
+
+
+class OperationAttemptListResponse(BaseModel):
+    operation_id: str
+    attempts: list[AttemptRecord]
     count: int
 
 
@@ -279,6 +286,7 @@ __all__ = [
     "InvalidOperationTransitionErrorResponse",
     "ModelsListResponse",
     "OperationAlreadyExistsErrorResponse",
+    "OperationAttemptListResponse",
     "OperationConcurrencyLimitErrorResponse",
     "OperationListResponse",
     "OperationNotFoundErrorResponse",

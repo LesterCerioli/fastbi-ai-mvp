@@ -17,6 +17,7 @@ from app.schemas import (
     InvalidOperationTransitionErrorResponse,
     ModelsListResponse,
     OperationAlreadyExistsErrorResponse,
+    OperationAttemptListResponse,
     OperationConcurrencyLimitErrorResponse,
     OperationListResponse,
     OperationNotFoundErrorResponse,
@@ -26,15 +27,20 @@ from app.schemas import (
     ReadyUnavailableResponse,
     RequestValidationErrorResponse,
 )
-from app.services import AIOperationsService, Database, DatabaseSettings
+from app.services import (
+    AIGatewayFallbackRecoveryService,
+    AIOperationAttemptsService,
+    AIOperationRecoveryService,
+    AIOperationsService,
+    Database,
+    DatabaseSettings,
+)
 from freellm.analysis import OPERATIONAL_PROFILE
 from freellm.client import FreeLLMClient
 from freellm.config import FreeLLMSettings
 from freellm.errors import (
     FreeLLMError,
-    FreeLLMRateLimitError,
     FreeLLMServerError,
-    FreeLLMUnavailableError,
 )
 from freellm.models import ChatCompletionRequest
 from freellm.operations import (
@@ -53,6 +59,7 @@ from freellm.operations import (
     OperationValidationError,
 )
 from freellm.operations_config import AIOperationsSettings
+from freellm.recovery import RetryPolicy, RetryPolicySettings
 
 logger = logging.getLogger("fastbi.freellm")
 
@@ -85,6 +92,14 @@ def load_database_settings() -> DatabaseSettings | None:
         return None
 
 
+def load_recovery_policy() -> RetryPolicy:
+    try:
+        return RetryPolicy.from_settings(RetryPolicySettings())  # type: ignore[call-arg]
+    except Exception as exc:
+        logger.warning("recovery_settings_not_loaded error=%s", exc)
+        return RetryPolicy()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
@@ -93,14 +108,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.freellm_client = FreeLLMClient(settings=settings) if settings else None
     operations_settings = load_operations_settings()
     max_concurrent = operations_settings.max_concurrent or None
+    recovery_policy = load_recovery_policy()
+    app.state.recovery_policy = recovery_policy
     database_settings = load_database_settings()
     database: Database | None = None
     operations: OperationManager | AIOperationsService | None = None
+    attempts_service = AIOperationAttemptsService()
     if database_settings is not None:
         database = Database(database_settings)
         try:
             await database.connect()
             operations = AIOperationsService(database, max_concurrent=max_concurrent)
+            attempts_service = AIOperationAttemptsService(database)
             logger.info(
                 "ai_operation_service_initialized storage=postgres max_concurrent=%s",
                 max_concurrent or "unlimited",
@@ -122,6 +141,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             max_concurrent or "unlimited",
         )
     app.state.operations = operations
+    app.state.attempts_service = attempts_service
+    app.state.memory_attempts_service = AIOperationAttemptsService()
     app.state.database = database
     if settings:
         logger.info("freellm_client_initialized base_url=%s", settings.base_url)
@@ -279,6 +300,34 @@ def get_operation_manager(request: Request) -> OperationManager | AIOperationsSe
         manager = OperationManager()
         request.app.state.operations = manager
     return manager
+
+
+def get_attempts_service(
+    request: Request,
+    operations: OperationManager | AIOperationsService = Depends(get_operation_manager),
+) -> AIOperationAttemptsService:
+    if isinstance(operations, AIOperationsService):
+        service = getattr(request.app.state, "attempts_service", None)
+        if service is not None:
+            return service
+    service = getattr(request.app.state, "memory_attempts_service", None)
+    if service is None:
+        service = AIOperationAttemptsService()
+        request.app.state.memory_attempts_service = service
+    return service
+
+
+def get_recovery_service(
+    request: Request,
+    operations: OperationManager | AIOperationsService = Depends(get_operation_manager),
+    attempts: AIOperationAttemptsService = Depends(get_attempts_service),
+) -> AIGatewayFallbackRecoveryService:
+    policy = getattr(request.app.state, "recovery_policy", None) or RetryPolicy()
+    return AIGatewayFallbackRecoveryService(
+        operations,
+        policy=policy,
+        attempts=attempts,
+    )
 
 
 def validate_chat_completion_result(result: dict) -> bool:
@@ -469,6 +518,25 @@ async def get_ai_operation(
     return await manager.get(operation_id)
 
 
+@app.get(
+    "/ai/operations/{operation_id}/attempts",
+    response_model=OperationAttemptListResponse,
+    responses=OPERATION_NOT_FOUND_RESPONSES,
+)
+async def list_ai_operation_attempts(
+    operation_id: str,
+    manager: OperationManager = Depends(get_operation_manager),
+    attempts: AIOperationAttemptsService = Depends(get_attempts_service),
+) -> OperationAttemptListResponse:
+    await manager.get(operation_id)
+    records = await attempts.list_attempts(operation_id)
+    return OperationAttemptListResponse(
+        operation_id=operation_id,
+        attempts=records,
+        count=len(records),
+    )
+
+
 @app.post(
     "/ai/operations/{operation_id}/transition",
     response_model=AIOperation,
@@ -588,6 +656,7 @@ async def chat_completions(
     response: Response,
     client: FreeLLMClient = Depends(get_client),
     operations: OperationManager = Depends(get_operation_manager),
+    recovery: AIOperationRecoveryService = Depends(get_recovery_service),
 ) -> ChatCompletionResponse:
     request_id = getattr(request.state, "request_id", None)
     operation = await operations.create(
@@ -597,73 +666,27 @@ async def chat_completions(
     )
     response.headers["X-Operation-ID"] = operation.operation_id
     request.state.operation_id = operation.operation_id
-    await operations.start_processing(operation.operation_id, detail="chamando FreeLLM")
     try:
-        result = await client.create_chat_completion(payload, request_id=request_id)
-        result_payload = result.model_dump(by_alias=True, exclude_none=True)
-        try:
-            await operations.complete(
-                operation.operation_id,
-                result_payload,
-                validator=validate_chat_completion_result,
-                detail="resultado validado",
-            )
-        except OperationValidationError as exc:
-            await operations.fail(
-                operation.operation_id,
-                error={
-                    "type": "result_validation_failed",
-                    "message": exc.message,
-                    "reason": exc.reason,
-                },
-                detail="resultado inválido",
-            )
-            raise FreeLLMServerError(
-                message=f"Resposta inválida do FreeLLM: {exc.message}",
-                status_code=502,
-                error_type="server_error",
-                code="invalid_result",
-            ) from exc
-        return result_payload
-    except FreeLLMError as exc:
-        current = await operations.get(operation.operation_id)
-        if not current.is_terminal:
-            if isinstance(exc, (FreeLLMRateLimitError, FreeLLMUnavailableError)) or exc.status_code in {
-                408,
-                429,
-                500,
-                502,
-                503,
-                504,
-            }:
-                try:
-                    await operations.retry(operation.operation_id, detail="falha transitória")
-                except InvalidOperationTransitionError:
-                    pass
-            try:
-                await operations.fail(
-                    operation.operation_id,
-                    error={
-                        "type": exc.error_type or "freellm_error",
-                        "code": exc.code,
-                        "message": exc.message,
-                        "status_code": exc.status_code,
-                        "execution_id": exc.execution_id,
-                    },
-                    detail="falha no processamento",
+        async def call_client() -> Any:
+            if isinstance(client, FreeLLMClient):
+                return await client.create_chat_completion(
+                    payload, request_id=request_id, internal_retries=False
                 )
-            except InvalidOperationTransitionError:
-                pass
-        raise
-    except Exception as exc:
-        current = await operations.get(operation.operation_id)
-        if not current.is_terminal:
-            try:
-                await operations.fail(
-                    operation.operation_id,
-                    error={"type": "internal_error", "message": str(exc)},
-                    detail="erro inesperado",
-                )
-            except InvalidOperationTransitionError:
-                pass
-        raise
+            return await client.create_chat_completion(payload, request_id=request_id)
+
+        await recovery.execute(
+            operation.operation_id,
+            call_client,
+            validator=validate_chat_completion_result,
+            serialize=lambda result: result.model_dump(by_alias=True, exclude_none=True),
+            detail="resultado validado",
+        )
+    except OperationValidationError as exc:
+        raise FreeLLMServerError(
+            message=f"Resposta inválida do FreeLLM: {exc.message}",
+            status_code=502,
+            error_type="server_error",
+            code="invalid_result",
+        ) from exc
+    completed = await operations.get(operation.operation_id)
+    return completed.result
