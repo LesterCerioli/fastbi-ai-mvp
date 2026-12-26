@@ -302,6 +302,13 @@ def _classify_freellm_error(exc: FreeLLMError) -> bool:
         return exc.status_code in _RETRYABLE_STATUS_CODES
     status = exc.status_code
     return status is None or status in _RETRYABLE_STATUS_CODES
+from .gateway_fallback import classify_gateway_failure, GatewayFailureLevel
+
+
+def classify_gateway_failure_level(exc: BaseException) -> GatewayFailureLevel:
+    from .gateway_fallback import classify_gateway_failure as _classify
+
+    return _classify(exc)
 
 
 def retry_at_utc(now: datetime, delay_seconds: float) -> datetime:

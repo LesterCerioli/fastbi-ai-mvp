@@ -42,3 +42,7 @@ class FreeLLMRequestError(FreeLLMError):
 
 class FreeLLMServerError(FreeLLMError):
     pass
+
+
+class FreeLLMGatewayExhaustedError(FreeLLMError):
+    pass

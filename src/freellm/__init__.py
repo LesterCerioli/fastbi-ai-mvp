@@ -7,6 +7,14 @@ from .errors import (
     FreeLLMRequestError,
     FreeLLMServerError,
     FreeLLMUnavailableError,
+    FreeLLMGatewayExhaustedError,
+)
+from .gateway_fallback import (
+    GatewayFailureLevel,
+    classify_gateway_failure,
+    gateway_failure_metadata,
+    is_gateway_exhausted,
+    should_retry_gateway_failure,
 )
 from .models import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
 from .operations import (
@@ -31,6 +39,7 @@ from .recovery import (
     RetryPolicy,
     RetryPolicySettings,
     classify_failure,
+    classify_gateway_failure_level,
 )
 
 __all__ = [
@@ -42,6 +51,12 @@ __all__ = [
     "FreeLLMRequestError",
     "FreeLLMServerError",
     "FreeLLMUnavailableError",
+    "FreeLLMGatewayExhaustedError",
+    "GatewayFailureLevel",
+    "classify_gateway_failure",
+    "gateway_failure_metadata",
+    "is_gateway_exhausted",
+    "should_retry_gateway_failure",
     "ChatCompletionRequest",
     "ChatCompletionResponse",
     "ChatMessage",
@@ -64,4 +79,5 @@ __all__ = [
     "RetryPolicy",
     "RetryPolicySettings",
     "classify_failure",
+    "classify_gateway_failure_level",
 ]

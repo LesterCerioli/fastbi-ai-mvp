@@ -28,6 +28,7 @@ from app.schemas import (
     RequestValidationErrorResponse,
 )
 from app.services import (
+    AIGatewayFallbackRecoveryService,
     AIOperationAttemptsService,
     AIOperationRecoveryService,
     AIOperationsService,
@@ -320,9 +321,9 @@ def get_recovery_service(
     request: Request,
     operations: OperationManager | AIOperationsService = Depends(get_operation_manager),
     attempts: AIOperationAttemptsService = Depends(get_attempts_service),
-) -> AIOperationRecoveryService:
+) -> AIGatewayFallbackRecoveryService:
     policy = getattr(request.app.state, "recovery_policy", None) or RetryPolicy()
-    return AIOperationRecoveryService(
+    return AIGatewayFallbackRecoveryService(
         operations,
         policy=policy,
         attempts=attempts,
