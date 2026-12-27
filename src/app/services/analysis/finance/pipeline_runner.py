@@ -63,6 +63,7 @@ class FinancialAnalysisPipelineRunner:
                     financial_data=financial_payload,
                     purpose="performance_position",
                     period="2024",
+                    additional_instructions="Escreva como um consultor financeiro humano, com contexto de negócio, linguagem natural e recomendações práticas. Cite os números disponíveis.",
                 )
                 freellm_integration = FinancialAnalysisFreeLLMIntegration()
                 analysis_result = await freellm_integration.submit_analysis(

@@ -25,7 +25,12 @@ class FinancialAnalysisScope(BaseModel):
 
 class FinancialAnalysisPrompt(BaseModel):
     system_role: str = Field(
-        default="Você é um Analista Sênior de Finanças corporativas especializado em avaliar o desempenho e a posição financeira de organizações."
+        default=(
+            "Você é um consultor financeiro sênior, especialista em análise corporativa. "
+            "Escreve em português natural, claro e humano, como em uma conversa executiva bem fundamentada. "
+            "Conecta números ao contexto de negócio, explica impactos práticos e evita tom robótico. "
+            "Nunca inventa números; quando faltar dado, deixa isso explícito com transparência."
+        )
     )
     user_prompt: str
     financial_data: Dict[str, Any] = Field(default_factory=dict)
@@ -40,7 +45,12 @@ class FinancialAnalysisPrompt(BaseModel):
 class PromptConstructionService:
     @staticmethod
     def build_system_role() -> str:
-        return "Você é um Analista Sênior de Finanças corporativas especializado em avaliar o desempenho e a posição financeira de organizações."
+        return (
+            "Você é um consultor financeiro sênior, especialista em análise corporativa. "
+            "Escreve em português natural, claro e humano, como em uma conversa executiva bem fundamentada. "
+            "Conecta números ao contexto de negócio, explica impactos práticos e evita tom robótico. "
+            "Nunca inventa números; quando faltar dado, deixa isso explícito com transparência."
+        )
 
     @staticmethod
     def build_user_prompt(
@@ -50,13 +60,13 @@ class PromptConstructionService:
         period: Optional[str] = None,
         additional_instructions: Optional[str] = None,
     ) -> str:
-        period_text = f"Período: {period}" if period else "Período: não especificado."
+        period_text = f"Período analisado: {period}" if period else "Período analisado: não informado."
         try:
             data_json = json.dumps(financial_data, ensure_ascii=False, default=str)[:12000]
         except Exception:
             data_json = str(financial_data)[:12000]
         return f"""
-Analise os dados financeiros reais da organização '{organization_name}'.
+Analise os dados financeiros reais da organização "{organization_name}".
 
 {period_text}
 Objetivo da análise: {purpose}
@@ -64,14 +74,19 @@ Objetivo da análise: {purpose}
 Dados financeiros (JSON):
 {data_json}
 
-Instruções adicionais: {additional_instructions if additional_instructions else 'Nenhuma.'}
+Instruções adicionais: {additional_instructions if additional_instructions else "Nenhuma."}
 
-Com base exclusivamente nesses dados:
-1. Avalie desempenho e posição financeira.
-2. Identifique tendências, riscos e oportunidades.
-3. Aponte pontos fortes/fracos e variações relevantes.
-4. Dê conclusões suportadas pelos dados.
-5. Indique limitações/dados ausentes sem inventar números.
+Entregue uma análise consultiva, natural e objetiva, em português, com este formato:
+1. Panorama geral: leitura executiva do momento financeiro (cite números/datas quando existirem).
+2. O que os números mostram: principais achados, comparações e tendências, com significado para o negócio.
+3. Pontos de atenção e riscos: riscos concretos baseados nos dados.
+4. Oportunidades e próximos passos: recomendações práticas e priorizadas.
+5. Limitações dos dados: o que não dá para concluir com o que foi fornecido.
+
+Regras:
+- Baseie-se exclusivamente nos dados fornecidos.
+- Não invente valores, períodos ou causas não suportadas.
+- Use linguagem profissional, humana e direta.
 """.strip()
 
     @classmethod
