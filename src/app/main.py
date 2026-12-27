@@ -80,7 +80,7 @@ def load_settings() -> FreeLLMSettings | None:
 
 def load_operations_settings() -> AIOperationsSettings:
     try:
-        return AIOperationsSettings()  # type: ignore[call-arg]
+        return AIOperationsSettings()  
     except Exception as exc:
         logger.warning("ai_operations_settings_not_loaded error=%s", exc)
         return AIOperationsSettings(max_concurrent=0)
@@ -88,7 +88,7 @@ def load_operations_settings() -> AIOperationsSettings:
 
 def load_database_settings() -> DatabaseSettings | None:
     try:
-        return DatabaseSettings()  # type: ignore[call-arg]
+        return DatabaseSettings()  
     except Exception as exc:
         logger.warning("database_settings_not_loaded error=%s", exc)
         return None
@@ -155,12 +155,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if "PYTEST_CURRENT_TEST" not in os.environ:
         try:
             from app.services.analysis.finance.pipeline_runner import FinancialAnalysisPipelineRunner
+            from app.services.ai_finance_narratives_service import AIFinanceNarrativesService
 
-            finance_pipeline_runner = FinancialAnalysisPipelineRunner()
+            narratives_service = None
+            if database is not None:
+                narratives_service = AIFinanceNarrativesService(database)
+                app.state.finance_narratives_service = narratives_service
+            finance_pipeline_runner = FinancialAnalysisPipelineRunner(narratives_service=narratives_service)
             finance_pipeline_task = asyncio.create_task(finance_pipeline_runner.run_forever())
             app.state.finance_pipeline_runner = finance_pipeline_runner
             app.state.finance_pipeline_task = finance_pipeline_task
-            logger.info("finance_pipeline_started")
+            logger.info("finance_pipeline_started persistence=%s", "postgres" if narratives_service is not None else "disabled")
         except Exception as exc:
             logger.warning("finance_pipeline_not_started error=%s", exc)
     try:
