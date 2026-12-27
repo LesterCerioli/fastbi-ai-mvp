@@ -208,11 +208,14 @@ python -m venv venv
 venv/bin/python -m pip install -r requirements.txt
 ```
 
-Start the API:
+Start the API (the `--app-dir src` is required because the app package lives under `src/`):
 
 ```bash
-venv/bin/uvicorn app.main:app --app-dir src --host 0.0.0.0 --port 8000
+uvicorn app.main:app --app-dir src --host 0.0.0.0 --port 3333 --reload
 ```
+
+For a production-like run without auto-reload, remove `--reload` and set the desired port.
+
 
 Run the test suite:
 

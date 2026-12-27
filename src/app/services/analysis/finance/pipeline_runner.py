@@ -14,9 +14,10 @@ logger = logging.getLogger("fastbi.finance_pipeline")
 
 
 class FinancialAnalysisPipelineRunner:
-    def __init__(self, poll_interval_seconds: float = 60.0) -> None:
+    def __init__(self, poll_interval_seconds: float = 60.0, narratives_service: Any | None = None) -> None:
         self._poll_interval_seconds = poll_interval_seconds
         self._running = False
+        self._narratives_service = narratives_service
 
     async def run_once(self) -> list[dict[str, Any]]:
         finance_service = FinanceService()
@@ -82,6 +83,31 @@ class FinancialAnalysisPipelineRunner:
                     len(nl_result.sections),
                 )
                 logger.info("finance_pipeline_narrative organization=%s text=%s", org_name, (nl_result.overall_assessment or "")[:500])
+                if self._narratives_service is not None:
+                    try:
+                        await self._narratives_service.save_narrative(
+                            organization_name=org_name,
+                            period_label="2024",
+                            purpose="performance_position",
+                            status="COMPLETED" if analysis_result.success else "FAILED",
+                            overall_assessment=nl_result.overall_assessment,
+                            analysis_text=analysis_result.analysis_text,
+                            sections=[s.model_dump() for s in nl_result.sections],
+                            financial_data=financial_payload,
+                            prompt_context={
+                                "system_role": prompt.system_role,
+                                "user_prompt": prompt.user_prompt,
+                                "organization_context": prompt.organization_context,
+                                "metadata": prompt.metadata,
+                            },
+                            raw_response=analysis_result.raw_response,
+                            model_name=((analysis_result.raw_response or {}).get("model") if isinstance(analysis_result.raw_response, dict) else None),
+                            source="finance_pipeline",
+                            error_message=getattr(analysis_result, "error", None),
+                        )
+                        logger.info("finance_pipeline_narrative_persisted organization=%s", org_name)
+                    except Exception as persist_exc:
+                        logger.warning("finance_pipeline_narrative_persist_failed organization=%s error=%s", org_name, persist_exc)
                 results.append(
                     {
                         "organization": org_name,
