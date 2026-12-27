@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -148,9 +150,35 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("freellm_client_initialized base_url=%s", settings.base_url)
     else:
         logger.warning("freellm_client_not_initialized_missing_settings")
+    finance_pipeline_task: asyncio.Task[Any] | None = None
+    finance_pipeline_runner: Any | None = None
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        try:
+            from app.services.analysis.finance.pipeline_runner import FinancialAnalysisPipelineRunner
+
+            finance_pipeline_runner = FinancialAnalysisPipelineRunner()
+            finance_pipeline_task = asyncio.create_task(finance_pipeline_runner.run_forever())
+            app.state.finance_pipeline_runner = finance_pipeline_runner
+            app.state.finance_pipeline_task = finance_pipeline_task
+            logger.info("finance_pipeline_started")
+        except Exception as exc:
+            logger.warning("finance_pipeline_not_started error=%s", exc)
     try:
         yield
     finally:
+        active_pipeline_runner = getattr(app.state, "finance_pipeline_runner", None)
+        if active_pipeline_runner is not None:
+            try:
+                active_pipeline_runner.stop()
+            except Exception:
+                pass
+        active_pipeline_task = getattr(app.state, "finance_pipeline_task", None)
+        if active_pipeline_task is not None:
+            active_pipeline_task.cancel()
+            try:
+                await active_pipeline_task
+            except Exception:
+                pass
         client: FreeLLMClient | None = getattr(app.state, "freellm_client", None)
         if client is not None:
             await client.close()
