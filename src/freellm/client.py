@@ -109,13 +109,20 @@ class FreeLLMClient:
     def settings(self) -> FreeLLMSettings:
         return self._settings
 
-    def _headers(self, request_id: str | None = None) -> dict[str, str]:
-        return {
+    def _headers(
+        self,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, str]:
+        headers = {
             "Authorization": f"Bearer {self._settings.api_key.get_secret_value()}",
             "Content-Type": "application/json",
             "Accept": "application/json",
             "X-Request-ID": request_id or str(uuid.uuid4()),
         }
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        return headers
 
     def _timeout(self) -> httpx.Timeout:
         s = self._settings.timeout_seconds
@@ -147,14 +154,16 @@ class FreeLLMClient:
         send: Callable[[], Awaitable[httpx.Response]],
         *,
         operation: str,
+        max_retries: int | None = None,
     ) -> httpx.Response:
+        retries = self._settings.max_retries if max_retries is None else max(0, max_retries)
         last_error: Exception | None = None
-        for attempt in range(self._settings.max_retries + 1):
+        for attempt in range(retries + 1):
             try:
                 response = await send()
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = exc
-                if attempt >= self._settings.max_retries:
+                if attempt >= retries:
                     raise FreeLLMUnavailableError(
                         message=f"Erro de transporte ao chamar FreeLLM: {exc}"
                     ) from exc
@@ -166,7 +175,7 @@ class FreeLLMClient:
 
             err = _error_from_response(response)
             last_error = err
-            if response.status_code not in _RETRYABLE_STATUS or attempt >= self._settings.max_retries:
+            if response.status_code not in _RETRYABLE_STATUS or attempt >= retries:
                 raise err
             if (
                 err.retry_after_seconds is not None
@@ -204,6 +213,8 @@ class FreeLLMClient:
         request: ChatCompletionRequest,
         *,
         request_id: str | None = None,
+        internal_retries: bool = True,
+        idempotency_key: str | None = None,
     ) -> ChatCompletionResponse:
         if request.stream:
             raise FreeLLMRequestError(
@@ -214,7 +225,7 @@ class FreeLLMClient:
             )
         payload = request.model_dump(exclude_none=True)
         resolved_request_id = request_id or str(uuid.uuid4())
-        headers = self._headers(resolved_request_id)
+        headers = self._headers(resolved_request_id, idempotency_key)
         timeout = self._timeout()
         response = await self._request_with_retries(
             lambda: self._transport.post(
@@ -224,5 +235,6 @@ class FreeLLMClient:
                 timeout=timeout,
             ),
             operation="completar requisição",
+            max_retries=None if internal_retries else 0,
         )
         return ChatCompletionResponse.model_validate(self._extract_json(response))

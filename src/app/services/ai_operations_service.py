@@ -21,6 +21,7 @@ from freellm.operations import (
     validate_operation_result,
 )
 
+from .ai_operation_requests_repository import AIOperationRequestsRepository
 from .ai_operations_repository import AIOperationsRepository
 from .database import Database
 
@@ -66,10 +67,12 @@ class AIOperationsService:
         database: Database,
         *,
         repository: AIOperationsRepository | None = None,
+        requests_repository: AIOperationRequestsRepository | None = None,
         max_concurrent: int | None = None,
     ) -> None:
         self._database = database
         self._repository = repository or AIOperationsRepository()
+        self._requests_repository = requests_repository or AIOperationRequestsRepository()
         self._max_concurrent = max_concurrent if max_concurrent and max_concurrent > 0 else None
 
     @property
@@ -108,6 +111,9 @@ class AIOperationsService:
         request_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         initial_state: OperationState = OperationState.QUEUED,
+        request_kind: str | None = None,
+        request_payload: dict[str, Any] | None = None,
+        next_attempt_at: datetime | None = None,
     ) -> AIOperation:
         state = OperationState(initial_state)
         now = datetime.now(UTC)
@@ -141,6 +147,15 @@ class AIOperationsService:
                 detail="created",
                 occurred_at=now,
             )
+            if request_kind is not None:
+                await self._requests_repository.create_request(
+                    connection,
+                    operation_id=row["id"],
+                    kind=request_kind,
+                    payload=_dump_json(dict(request_payload or {})) or "{}",
+                    next_attempt_at=next_attempt_at or now,
+                    now=now,
+                )
             return self._row_to_operation(row, [event])
 
     async def transition(

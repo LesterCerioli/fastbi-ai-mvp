@@ -252,3 +252,30 @@ async def test_streaming_rejected_without_calling_transport():
         )
     assert excinfo.value.code == "streaming_unsupported"
     assert transport.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_internal_retries_can_be_disabled_for_operation_recovery():
+    transport = FakeTransport(
+        [
+            httpx.Response(
+                503,
+                json={
+                    "error": {
+                        "message": "degraded",
+                        "type": "service_unavailable",
+                        "code": "provider_degraded",
+                    }
+                },
+            )
+        ]
+    )
+    client = FreeLLMClient(make_settings(), transport=transport)
+    with pytest.raises(FreeLLMUnavailableError):
+        await client.create_chat_completion(
+            ChatCompletionRequest(
+                model="auto", messages=[ChatMessage(role="user", content="hi")]
+            ),
+            internal_retries=False,
+        )
+    assert transport.calls == 1
