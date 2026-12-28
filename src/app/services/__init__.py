@@ -1,3 +1,4 @@
+from .ai_finance_narratives_service import AIFinanceNarrativesService
 from .ai_gateway_fallback_service import AIGatewayFallbackRecoveryService
 from .ai_operation_attempts_repository import AIOperationAttemptsRepository
 from .ai_operation_attempts_service import AIOperationAttemptsService
@@ -9,6 +10,7 @@ from .ai_operations_service import AIOperationsService
 from .database import Database, DatabaseNotConfiguredError, DatabaseSettings
 
 __all__ = [
+    "AIFinanceNarrativesService",
     "AIGatewayFallbackRecoveryService",
     "AIOperationAttemptsRepository",
     "AIOperationAttemptsService",

@@ -18,6 +18,8 @@ from app.schemas import (
     HTTPErrorResponse,
     InvalidOperationTransitionErrorResponse,
     ModelsListResponse,
+    NarrativeListResponse,
+    NarrativeResponse,
     OperationAlreadyExistsErrorResponse,
     OperationAttemptListResponse,
     OperationConcurrencyLimitErrorResponse,
@@ -30,6 +32,7 @@ from app.schemas import (
     RequestValidationErrorResponse,
 )
 from app.services import (
+    AIFinanceNarrativesService,
     AIGatewayFallbackRecoveryService,
     AIOperationAttemptsService,
     AIOperationRecoveryService,
@@ -168,9 +171,51 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.info("finance_pipeline_started persistence=%s", "postgres" if narratives_service is not None else "disabled")
         except Exception as exc:
             logger.warning("finance_pipeline_not_started error=%s", exc)
+    finance_migration_task: asyncio.Task[Any] | None = None
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        try:
+            from app.workers.ai_finance_analysis_mig import (
+                AIFinanceNarrativesMigrationWorker,
+                GoDatabaseSettings,
+            )
+
+            go_database = Database(GoDatabaseSettings())
+            await go_database.connect()
+            app.state.go_database = go_database
+            if database is not None:
+                migration_worker = AIFinanceNarrativesMigrationWorker(database, go_database)
+                finance_migration_task = asyncio.create_task(migration_worker.run_forever())
+                app.state.finance_migration_worker = migration_worker
+                app.state.finance_migration_task = finance_migration_task
+                logger.info("finance_narratives_migration_worker_started")
+            else:
+                logger.warning(
+                    "finance_narratives_migration_worker_not_started error=source_database_unavailable"
+                )
+        except Exception as exc:
+            logger.warning(
+                "finance_narratives_migration_worker_not_started error=%s", exc
+            )
     try:
         yield
     finally:
+        active_migration_worker = getattr(app.state, "finance_migration_worker", None)
+        if active_migration_worker is not None:
+            try:
+                active_migration_worker.stop()
+            except Exception:
+                pass
+        active_migration_task = getattr(app.state, "finance_migration_task", None)
+        if active_migration_task is not None:
+            active_migration_task.cancel()
+            try:
+                await active_migration_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        active_go_database: Database | None = getattr(app.state, "go_database", None)
+        if active_go_database is not None:
+            await active_go_database.close()
+            logger.info("go_database_pool_closed")
         active_pipeline_runner = getattr(app.state, "finance_pipeline_runner", None)
         if active_pipeline_runner is not None:
             try:
@@ -333,6 +378,21 @@ def get_operation_manager(request: Request) -> OperationManager | AIOperationsSe
         manager = OperationManager()
         request.app.state.operations = manager
     return manager
+
+
+def get_finance_narratives_service(request: Request) -> AIFinanceNarrativesService:
+    service = getattr(request.app.state, "finance_narratives_service", None)
+    if service is not None:
+        return service
+    database = getattr(request.app.state, "database", None)
+    if database is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Banco de dados não configurado para consulta de narrativas",
+        )
+    service = AIFinanceNarrativesService(database)
+    request.app.state.finance_narratives_service = service
+    return service
 
 
 def get_attempts_service(
@@ -674,6 +734,26 @@ async def cancel_ai_operation(
     manager: OperationManager = Depends(get_operation_manager),
 ) -> AIOperation:
     return await manager.cancel(operation_id, detail=payload.detail if payload else None)
+
+
+@app.get("/narratives/", response_model=NarrativeListResponse)
+async def list_narratives(
+    organization_name: str | None = Query(default=None),
+    period_label: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    narratives_service: AIFinanceNarrativesService = Depends(
+        get_finance_narratives_service
+    ),
+) -> NarrativeListResponse:
+    narratives = await narratives_service.list_narratives(
+        organization_name=organization_name,
+        period_label=period_label,
+        status=status,
+    )
+    return NarrativeListResponse(
+        narratives=[NarrativeResponse.model_validate(item) for item in narratives],
+        count=len(narratives),
+    )
 
 
 @app.post(
