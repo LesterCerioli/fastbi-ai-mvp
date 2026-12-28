@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
+import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -278,6 +280,30 @@ class OperationalProfileResponse(BaseModel):
     python_integration_guidelines: list[str]
 
 
+class NarrativeResponse(BaseModel):
+    id: uuid.UUID
+    organization_name: str
+    period_label: str | None = None
+    purpose: str
+    status: str
+    overall_assessment: str | None = None
+    analysis_text: str | None = None
+    sections: list[dict[str, Any]] = Field(default_factory=list)
+    financial_data: dict[str, Any] = Field(default_factory=dict)
+    prompt_context: dict[str, Any] = Field(default_factory=dict)
+    raw_response: Any | None = None
+    model_name: str | None = None
+    source: str
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class NarrativeListResponse(BaseModel):
+    narratives: list[NarrativeResponse]
+    count: int
+
+
 __all__ = [
     "ChatCompletionResponse",
     "FreeLLMErrorResponse",
@@ -285,6 +311,8 @@ __all__ = [
     "HTTPErrorResponse",
     "InvalidOperationTransitionErrorResponse",
     "ModelsListResponse",
+    "NarrativeListResponse",
+    "NarrativeResponse",
     "OperationAlreadyExistsErrorResponse",
     "OperationAttemptListResponse",
     "OperationConcurrencyLimitErrorResponse",

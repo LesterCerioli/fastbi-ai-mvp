@@ -58,3 +58,39 @@ class AIFinanceNarrativesService:
                 error_message=error_message,
             )
         return dict(row) if row is not None else {}
+
+    async def list_narratives(
+        self,
+        *,
+        organization_name: str | None = None,
+        period_label: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        async with self._database.connection() as connection:
+            rows = await self._repository.list_narratives(
+                connection,
+                organization_name=organization_name,
+                period_label=period_label,
+                status=status,
+            )
+        return [self._normalize_row(row) for row in rows]
+
+    @staticmethod
+    def _normalize_row(row: Any) -> dict[str, Any]:
+        data = dict(row)
+        data["sections"] = _load_json(data.get("sections"), [])
+        data["financial_data"] = _load_json(data.get("financial_data"), {})
+        data["prompt_context"] = _load_json(data.get("prompt_context"), {})
+        data["raw_response"] = _load_json(data.get("raw_response"), None)
+        return data
+
+
+def _load_json(value: Any, default: Any) -> Any:
+    if value is None:
+        return default
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            return json.loads(value)
+        except (TypeError, ValueError):
+            return default
+    return value
